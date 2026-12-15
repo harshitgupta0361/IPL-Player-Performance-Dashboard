@@ -1,0 +1,419 @@
+// ============================================================================
+// dax_measures.dax
+// Complete DAX Measure Library for IPL Player Performance Dashboard
+// Recommended: Create a dedicated empty measure table `_Measures` (Enter Data)
+//
+// Scope & Assumptions:
+//   - All delivery-level batting, bowling, and league scoring measures filter
+//     `FactDeliveries[IsRegularInning] = 1` (inning <= 2), excluding Super Overs
+//     (inning > 2; 161 deliveries across 14 tied matches).
+//   - `IsFour` / `IsSix` / `Boundary Runs %` approximate boundaries using
+//     `batsman_runs = 4` or `6` because `deliveries_clean.csv` has no explicit
+//     boundary / non_boundary column (rare all-run 4s or overthrows cannot be
+//     distinguished from boundaries).
+//   - Active relationships into FactDeliveries:
+//       * DimPlayer[Player] -> FactDeliveries[batter]
+//       * DimTeam[Team]     -> FactDeliveries[batting_team]
+//     Measures using inactive roles explicitly disable the interfering active
+//     relationship(s) via CROSSFILTER(..., NONE) before USERELATIONSHIP(...).
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// A. OVERVIEW & MATCH KPIs
+// ----------------------------------------------------------------------------
+
+// Counts distinct matches in DimMatch matching active Season/Match filters.
+// (For team-filtered match counts, use [Team Unique Matches] or [Team Match Appearances].)
+Total Matches =
+DISTINCTCOUNT(DimMatch[match_id])
+
+// Regular-innings deliveries only (excludes Super Overs)
+Total Deliveries (Regular) =
+CALCULATE(
+    COUNTROWS(FactDeliveries),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+// Regular-innings league runs (excludes Super Overs)
+Total League Runs =
+CALCULATE(
+    SUM(FactDeliveries[total_runs]),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+// Regular-innings wickets of all dismissal kinds (excludes Super Overs)
+Total Dismissals (All Kinds) =
+CALCULATE(
+    SUM(FactDeliveries[is_wicket]),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+// Regular-innings legal balls (excludes wides, noballs, and Super Overs)
+League Legal Balls =
+CALCULATE(
+    SUM(FactDeliveries[IsLegalBall]),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+// Regular-innings league run rate (runs per 6 legal balls)
+League Run Rate =
+DIVIDE([Total League Runs], DIVIDE([League Legal Balls], 6))
+
+
+// ----------------------------------------------------------------------------
+// B. BATTING MEASURES (Regular Innings Only; Excludes Super Overs)
+// ----------------------------------------------------------------------------
+
+Batting Runs =
+CALCULATE(
+    SUM(FactDeliveries[batsman_runs]),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+Balls Faced =
+CALCULATE(
+    SUM(FactDeliveries[IsBallFaced]),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+// Distinct regular (match_id, inning) appearances across striker, non-striker,
+// and dismissed-player roles. Explicitly disables active batter relationship
+// via CROSSFILTER(..., NONE) so non-striker and dismissed-player sets do not
+// intersect with FactDeliveries[batter].
+Batting Innings =
+VAR StrikerInns =
+    CALCULATETABLE(
+        VALUES(FactDeliveries[MatchInningKey]),
+        FactDeliveries[IsRegularInning] = 1
+    )
+VAR NonStrikerInns =
+    CALCULATETABLE(
+        VALUES(FactDeliveries[MatchInningKey]),
+        FactDeliveries[IsRegularInning] = 1,
+        CROSSFILTER(FactDeliveries[batter], DimPlayer[Player], NONE),
+        USERELATIONSHIP(DimPlayer[Player], FactDeliveries[non_striker])
+    )
+VAR DismissedInns =
+    CALCULATETABLE(
+        VALUES(FactDeliveries[MatchInningKey]),
+        FactDeliveries[IsRegularInning] = 1,
+        CROSSFILTER(FactDeliveries[batter], DimPlayer[Player], NONE),
+        USERELATIONSHIP(DimPlayer[Player], FactDeliveries[player_dismissed])
+    )
+RETURN
+COUNTROWS(DISTINCT(UNION(StrikerInns, NonStrikerInns, DismissedInns)))
+
+// Counts dismissals excluding 'retired hurt'. Explicitly disables active
+// batter relationship before activating player_dismissed.
+Dismissals =
+CALCULATE(
+    SUM(FactDeliveries[IsDismissalCounted]),
+    FactDeliveries[IsRegularInning] = 1,
+    CROSSFILTER(FactDeliveries[batter], DimPlayer[Player], NONE),
+    USERELATIONSHIP(DimPlayer[Player], FactDeliveries[player_dismissed])
+)
+
+Not Outs =
+MAX(0, [Batting Innings] - [Dismissals])
+
+Batting Average =
+DIVIDE([Batting Runs], [Dismissals])
+
+Batting Strike Rate =
+DIVIDE([Batting Runs] * 100, [Balls Faced])
+
+// Approximation: treats batsman_runs = 4 as a boundary 4 (no explicit flag in source CSV)
+Fours =
+CALCULATE(
+    SUM(FactDeliveries[IsFour]),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+// Approximation: treats batsman_runs = 6 as a boundary 6 (no explicit flag in source CSV)
+Sixes =
+CALCULATE(
+    SUM(FactDeliveries[IsSix]),
+    FactDeliveries[IsRegularInning] = 1
+)
+
+// Approximate % of batting runs from 4s and 6s (see Fours/Sixes note)
+Boundary Runs % =
+DIVIDE(([Fours] * 4) + ([Sixes] * 6), [Batting Runs])
+
+Highest Score =
+VAR InnMax =
+    MAXX(
+        SUMMARIZE(
+            FILTER(FactDeliveries, FactDeliveries[IsRegularInning] = 1),
+            FactDeliveries[MatchInningKey],
+            FactDeliveries[batter]
+        ),
+        CALCULATE(SUM(FactDeliveries[batsman_runs]))
+    )
+RETURN
+IF([Batting Innings] > 0, COALESCE(InnMax, 0), BLANK())
+
+Fifties =
+COUNTROWS(
+    FILTER(
+        SUMMARIZE(
+            FILTER(FactDeliveries, FactDeliveries[IsRegularInning] = 1),
+            FactDeliveries[MatchInningKey],
+            FactDeliveries[batter]
+        ),
+        VAR Score = CALCULATE(SUM(FactDeliveries[batsman_runs]))
+        RETURN Score >= 50 && Score < 100
+    )
+)
+
+Hundreds =
+COUNTROWS(
+    FILTER(
+        SUMMARIZE(
+            FILTER(FactDeliveries, FactDeliveries[IsRegularInning] = 1),
+            FactDeliveries[MatchInningKey],
+            FactDeliveries[batter]
+        ),
+        CALCULATE(SUM(FactDeliveries[batsman_runs])) >= 100
+    )
+)
+
+Batting Runs Rank =
+IF(
+    NOT ISBLANK([Batting Runs]),
+    RANKX(
+        ALLSELECTED(DimPlayer[Player]),
+        [Batting Runs],
+        ,
+        DESC,
+        DENSE
+    )
+)
+
+
+// ----------------------------------------------------------------------------
+// C. BOWLING MEASURES (Regular Innings Only; Excludes Super Overs & Run-Outs)
+// Explicitly disables active `batter` and `batting_team` relationships via
+// CROSSFILTER(..., NONE) before activating `bowler` and `bowling_team`.
+// ----------------------------------------------------------------------------
+
+Bowling Innings =
+CALCULATE(
+    DISTINCTCOUNT(FactDeliveries[MatchInningKey]),
+    FactDeliveries[IsRegularInning] = 1,
+    CROSSFILTER(FactDeliveries[batter], DimPlayer[Player], NONE),
+    CROSSFILTER(FactDeliveries[batting_team], DimTeam[Team], NONE),
+    USERELATIONSHIP(DimPlayer[Player], FactDeliveries[bowler]),
+    USERELATIONSHIP(DimTeam[Team], FactDeliveries[bowling_team])
+)
+
+Bowler Wickets =
+CALCULATE(
+    SUM(FactDeliveries[IsBowlerWicket]),
+    FactDeliveries[IsRegularInning] = 1,
+    CROSSFILTER(FactDeliveries[batter], DimPlayer[Player], NONE),
+    CROSSFILTER(FactDeliveries[batting_team], DimTeam[Team], NONE),
+    USERELATIONSHIP(DimPlayer[Player], FactDeliveries[bowler]),
+    USERELATIONSHIP(DimTeam[Team], FactDeliveries[bowling_team])
+)
+
+Legal Balls Bowled =
+CALCULATE(
+    SUM(FactDeliveries[IsLegalBall]),
+    FactDeliveries[IsRegularInning] = 1,
+    CROSSFILTER(FactDeliveries[batter], DimPlayer[Player], NONE),
+    CROSSFILTER(FactDeliveries[batting_team], DimTeam[Team], NONE),
+    USERELATIONSHIP(DimPlayer[Player], FactDeliveries[bowler]),
+    USERELATIONSHIP(DimTeam[Team], FactDeliveries[bowling_team])
+)
+
+Overs Bowled (Decimal) =
+DIVIDE([Legal Balls Bowled], 6)
+
+Runs Conceded =
+CALCULATE(
+    SUM(FactDeliveries[BowlerRunsConceded]),
+    FactDeliveries[IsRegularInning] = 1,
+    CROSSFILTER(FactDeliveries[batter], DimPlayer[Player], NONE),
+    CROSSFILTER(FactDeliveries[batting_team], DimTeam[Team], NONE),
+    USERELATIONSHIP(DimPlayer[Player], FactDeliveries[bowler]),
+    USERELATIONSHIP(DimTeam[Team], FactDeliveries[bowling_team])
+)
+
+Bowling Economy =
+DIVIDE([Runs Conceded], [Overs Bowled (Decimal)])
+
+Bowling Average =
+DIVIDE([Runs Conceded], [Bowler Wickets])
+
+Bowling Strike Rate =
+DIVIDE([Legal Balls Bowled], [Bowler Wickets])
+
+Bowling Wickets Rank =
+IF(
+    NOT ISBLANK([Bowler Wickets]),
+    RANKX(
+        ALLSELECTED(DimPlayer[Player]),
+        [Bowler Wickets],
+        ,
+        DESC,
+        DENSE
+    )
+)
+
+
+// ----------------------------------------------------------------------------
+// D. TEAM PERFORMANCE MEASURES (Unambiguous via TREATAS on DimMatch)
+// Multi-team selection semantics:
+//   - [Team Match Appearances] sums team-sides across selected teams (a match
+//     between two selected teams contributes 2 appearances; unfiltered total = 2,190).
+//   - [Team Unique Matches] counts distinct match_ids involving at least one
+//     selected team (a match between two selected teams contributes 1; unfiltered = 1,095).
+//   - [Team Win %] divides [Team Wins] by [Team Completed Appearances], which
+//     equals single-team win % per row and weighted appearance win % for multi-select.
+// ----------------------------------------------------------------------------
+
+Team Match Appearances =
+VAR SelectedTeams = VALUES(DimTeam[Team])
+VAR AsTeam1 =
+    CALCULATE(
+        DISTINCTCOUNT(DimMatch[match_id]),
+        TREATAS(SelectedTeams, DimMatch[team1])
+    )
+VAR AsTeam2 =
+    CALCULATE(
+        DISTINCTCOUNT(DimMatch[match_id]),
+        TREATAS(SelectedTeams, DimMatch[team2])
+    )
+RETURN
+AsTeam1 + AsTeam2
+
+Team Completed Appearances =
+VAR SelectedTeams = VALUES(DimTeam[Team])
+VAR AsTeam1 =
+    CALCULATE(
+        DISTINCTCOUNT(DimMatch[match_id]),
+        DimMatch[result] <> "no result",
+        TREATAS(SelectedTeams, DimMatch[team1])
+    )
+VAR AsTeam2 =
+    CALCULATE(
+        DISTINCTCOUNT(DimMatch[match_id]),
+        DimMatch[result] <> "no result",
+        TREATAS(SelectedTeams, DimMatch[team2])
+    )
+RETURN
+AsTeam1 + AsTeam2
+
+Team Unique Matches =
+VAR SelectedTeams = VALUES(DimTeam[Team])
+RETURN
+CALCULATE(
+    DISTINCTCOUNT(DimMatch[match_id]),
+    FILTER(
+        DimMatch,
+        DimMatch[team1] IN SelectedTeams || DimMatch[team2] IN SelectedTeams
+    )
+)
+
+Team Unique Completed Matches =
+VAR SelectedTeams = VALUES(DimTeam[Team])
+RETURN
+CALCULATE(
+    DISTINCTCOUNT(DimMatch[match_id]),
+    FILTER(
+        DimMatch,
+        DimMatch[result] <> "no result"
+            && (DimMatch[team1] IN SelectedTeams || DimMatch[team2] IN SelectedTeams)
+    )
+)
+
+Team Wins =
+CALCULATE(
+    DISTINCTCOUNT(DimMatch[match_id]),
+    TREATAS(VALUES(DimTeam[Team]), DimMatch[winner])
+)
+
+// Team-appearance win rate: exact win % for a single team and weighted
+// appearance win rate when multiple teams are selected.
+Team Win % =
+DIVIDE([Team Wins], [Team Completed Appearances])
+
+
+// ----------------------------------------------------------------------------
+// E. PAGE 3: PLAYER COMPARISON (Player 1 via DimPlayer vs Player 2 via DimPlayerCompare)
+// Returns BLANK() unless DimPlayerCompare[ComparePlayer] is actively filtered.
+// ----------------------------------------------------------------------------
+
+Player 2 Batting Runs =
+IF(
+    ISFILTERED(DimPlayerCompare[ComparePlayer]),
+    VAR P2 = VALUES(DimPlayerCompare[ComparePlayer])
+    RETURN
+    CALCULATE(
+        [Batting Runs],
+        REMOVEFILTERS(DimPlayer[Player]),
+        TREATAS(P2, DimPlayer[Player])
+    )
+)
+
+Player 2 Batting Average =
+IF(
+    ISFILTERED(DimPlayerCompare[ComparePlayer]),
+    VAR P2 = VALUES(DimPlayerCompare[ComparePlayer])
+    RETURN
+    CALCULATE(
+        [Batting Average],
+        REMOVEFILTERS(DimPlayer[Player]),
+        TREATAS(P2, DimPlayer[Player])
+    )
+)
+
+Player 2 Batting Strike Rate =
+IF(
+    ISFILTERED(DimPlayerCompare[ComparePlayer]),
+    VAR P2 = VALUES(DimPlayerCompare[ComparePlayer])
+    RETURN
+    CALCULATE(
+        [Batting Strike Rate],
+        REMOVEFILTERS(DimPlayer[Player]),
+        TREATAS(P2, DimPlayer[Player])
+    )
+)
+
+Player 2 Bowler Wickets =
+IF(
+    ISFILTERED(DimPlayerCompare[ComparePlayer]),
+    VAR P2 = VALUES(DimPlayerCompare[ComparePlayer])
+    RETURN
+    CALCULATE(
+        [Bowler Wickets],
+        REMOVEFILTERS(DimPlayer[Player]),
+        TREATAS(P2, DimPlayer[Player])
+    )
+)
+
+Player 2 Bowling Economy =
+IF(
+    ISFILTERED(DimPlayerCompare[ComparePlayer]),
+    VAR P2 = VALUES(DimPlayerCompare[ComparePlayer])
+    RETURN
+    CALCULATE(
+        [Bowling Economy],
+        REMOVEFILTERS(DimPlayer[Player]),
+        TREATAS(P2, DimPlayer[Player])
+    )
+)
+
+Runs Diff (P1 - P2) =
+IF(
+    ISFILTERED(DimPlayer[Player]) && ISFILTERED(DimPlayerCompare[ComparePlayer]),
+    [Batting Runs] - [Player 2 Batting Runs]
+)
+
+Wickets Diff (P1 - P2) =
+IF(
+    ISFILTERED(DimPlayer[Player]) && ISFILTERED(DimPlayerCompare[ComparePlayer]),
+    [Bowler Wickets] - [Player 2 Bowler Wickets]
+)

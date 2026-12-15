@@ -1,0 +1,231 @@
+"""Shared pytest fixtures and path setup for IPL Player Performance Dashboard tests."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+
+@pytest.fixture()
+def sample_matches_raw() -> pd.DataFrame:
+    """Small raw matches fixture covering standardizations, dates, and nulls."""
+    return pd.DataFrame(
+        [
+            {
+                "id": 1001,
+                "season": "2007/08",
+                "city": " Bangalore ",
+                "date": "2008-04-18",
+                "match_type": "League",
+                "player_of_match": "NA Saini",
+                "venue": "M Chinnaswamy Stadium",
+                "team1": "Royal Challengers Bangalore",
+                "team2": "Delhi Daredevils",
+                "toss_winner": "Royal Challengers Bangalore",
+                "toss_decision": "field",
+                "winner": "Delhi Daredevils",
+                "result": "runs",
+                "result_margin": 12.0,
+                "target_runs": 180.0,
+                "target_overs": 20.0,
+                "super_over": "N",
+                "method": None,
+                "umpire1": "Umpire A",
+                "umpire2": "Umpire B",
+            },
+            {
+                "id": 1002,
+                "season": "2020/21",
+                "city": None,
+                "date": "2020-09-20",
+                "match_type": "League",
+                "player_of_match": None,
+                "venue": "Dubai International Cricket Stadium",
+                "team1": "Kings XI Punjab",
+                "team2": "Rising Pune Supergiants",
+                "toss_winner": "Kings XI Punjab",
+                "toss_decision": "bat",
+                "winner": None,
+                "result": "no result",
+                "result_margin": None,
+                "target_runs": None,
+                "target_overs": None,
+                "super_over": "Y",
+                "method": None,
+                "umpire1": "Umpire C",
+                "umpire2": "Umpire D",
+            },
+        ]
+    )
+
+
+@pytest.fixture()
+def sample_deliveries_raw() -> pd.DataFrame:
+    """Small raw deliveries fixture covering extras, dismissals, and Super Overs."""
+    return pd.DataFrame(
+        [
+            # Regular inning 1: Batter A scores 4, then 6 off a noball+extra, then wide, then retired hurt
+            {
+                "match_id": 1001,
+                "inning": 1,
+                "batting_team": "Delhi Daredevils",
+                "bowling_team": "Royal Challengers Bangalore",
+                "over": 0,
+                "ball": 1,
+                "batter": "Batter A",
+                "bowler": "NA Saini",
+                "non_striker": "Batter B",
+                "batsman_runs": 4,
+                "extra_runs": 0,
+                "total_runs": 4,
+                "extras_type": None,
+                "is_wicket": 0,
+                "player_dismissed": None,
+                "dismissal_kind": None,
+                "fielder": None,
+            },
+            {
+                "match_id": 1001,
+                "inning": 1,
+                "batting_team": "Delhi Daredevils",
+                "bowling_team": "Royal Challengers Bangalore",
+                "over": 0,
+                "ball": 2,
+                "batter": "Batter A",
+                "bowler": "NA Saini",
+                "non_striker": "Batter B",
+                "batsman_runs": 0,
+                "extra_runs": 5,
+                "total_runs": 5,
+                "extras_type": "noballs",
+                "is_wicket": 0,
+                "player_dismissed": None,
+                "dismissal_kind": None,
+                "fielder": None,
+            },
+            {
+                "match_id": 1001,
+                "inning": 1,
+                "batting_team": "Delhi Daredevils",
+                "bowling_team": "Royal Challengers Bangalore",
+                "over": 0,
+                "ball": 3,
+                "batter": "Batter A",
+                "bowler": "NA Saini",
+                "non_striker": "Batter B",
+                "batsman_runs": 0,
+                "extra_runs": 2,
+                "total_runs": 2,
+                "extras_type": "wides",
+                "is_wicket": 0,
+                "player_dismissed": None,
+                "dismissal_kind": None,
+                "fielder": None,
+            },
+            {
+                "match_id": 1001,
+                "inning": 1,
+                "batting_team": "Delhi Daredevils",
+                "bowling_team": "Royal Challengers Bangalore",
+                "over": 0,
+                "ball": 4,
+                "batter": "Batter A",
+                "bowler": "NA Saini",
+                "non_striker": "Batter B",
+                "batsman_runs": 0,
+                "extra_runs": 0,
+                "total_runs": 0,
+                "extras_type": None,
+                "is_wicket": 1,
+                "player_dismissed": "Batter A",
+                "dismissal_kind": "retired hurt",
+                "fielder": None,
+            },
+            # Batter C enters, hits 6, then non-striker Batter B is run out
+            {
+                "match_id": 1001,
+                "inning": 1,
+                "batting_team": "Delhi Daredevils",
+                "bowling_team": "Royal Challengers Bangalore",
+                "over": 0,
+                "ball": 5,
+                "batter": "Batter C",
+                "bowler": "NA Saini",
+                "non_striker": "Batter B",
+                "batsman_runs": 6,
+                "extra_runs": 1,
+                "total_runs": 7,
+                "extras_type": "byes",
+                "is_wicket": 0,
+                "player_dismissed": None,
+                "dismissal_kind": None,
+                "fielder": None,
+            },
+            {
+                "match_id": 1001,
+                "inning": 1,
+                "batting_team": "Delhi Daredevils",
+                "bowling_team": "Royal Challengers Bangalore",
+                "over": 0,
+                "ball": 6,
+                "batter": "Batter C",
+                "bowler": "NA Saini",
+                "non_striker": "Batter B",
+                "batsman_runs": 1,
+                "extra_runs": 0,
+                "total_runs": 1,
+                "extras_type": None,
+                "is_wicket": 1,
+                "player_dismissed": "Batter B",
+                "dismissal_kind": "run out",
+                "fielder": "Fielder X",
+            },
+            # Regular inning 2: Batter C bowled by Bowler Y
+            {
+                "match_id": 1002,
+                "inning": 2,
+                "batting_team": "Kings XI Punjab",
+                "bowling_team": "Rising Pune Supergiants",
+                "over": 0,
+                "ball": 1,
+                "batter": "Batter C",
+                "bowler": "Bowler Y",
+                "non_striker": "Batter D",
+                "batsman_runs": 0,
+                "extra_runs": 0,
+                "total_runs": 0,
+                "extras_type": None,
+                "is_wicket": 1,
+                "player_dismissed": "Batter C",
+                "dismissal_kind": "bowled",
+                "fielder": None,
+            },
+            # Super Over (inning 3): must be excluded from regular batting/bowling stats
+            {
+                "match_id": 1002,
+                "inning": 3,
+                "batting_team": "Kings XI Punjab",
+                "bowling_team": "Rising Pune Supergiants",
+                "over": 0,
+                "ball": 1,
+                "batter": "Batter A",
+                "bowler": "Bowler Y",
+                "non_striker": "Batter C",
+                "batsman_runs": 6,
+                "extra_runs": 0,
+                "total_runs": 6,
+                "extras_type": None,
+                "is_wicket": 1,
+                "player_dismissed": "Batter A",
+                "dismissal_kind": "caught",
+                "fielder": "Fielder X",
+            },
+        ]
+    )
